@@ -1,0 +1,98 @@
+name: PCI-DSS Automation Tests
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main]
+  schedule:
+    # Run nightly security tests at 2am UTC
+    - cron: '0 2 * * *'
+
+jobs:
+  pci-dss-tests:
+    name: PCI-DSS Test Suite
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    strategy:
+      matrix:
+        node-version: [20.x]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js ${{ matrix.node-version }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node-version }}
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Install Playwright browsers
+        run: npx playwright install chromium --with-deps
+
+      - name: Type check
+        run: npm run typecheck
+
+      - name: Start mock server (background)
+        run: SECURE_MODE=true npm run mock:server &
+        env:
+          SECURE_MODE: 'true'
+          NODE_ENV: test
+          ALLOW_RESET: 'true'
+
+      - name: Wait for mock server to be ready
+        run: |
+          echo "Waiting for mock server..."
+          for i in {1..15}; do
+            if curl -sf http://localhost:3000/api/health; then
+              echo "Server is ready!"
+              break
+            fi
+            sleep 1
+          done
+
+      - name: Run API Tests (PCI Req 3, 7, 8, 10)
+        run: npm run test:api
+        env:
+          SECURE_MODE: 'true'
+          TEST_ENV: local
+          NODE_ENV: test
+
+      - name: Run Security Tests (PCI Req 2, 4, 6, 11)
+        run: npm run test:security
+        env:
+          SECURE_MODE: 'true'
+          TEST_ENV: local
+          NODE_ENV: test
+
+      - name: Run UI Tests (PCI Req 3, 6, 8)
+        run: npm run test:ui
+        env:
+          SECURE_MODE: 'true'
+          TEST_ENV: local
+          NODE_ENV: test
+
+      - name: Upload HTML Test Report
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pci-dss-test-report
+          path: reports/html/
+          retention-days: 30
+
+      - name: Comment PR with test summary
+        if: github.event_name == 'pull_request'
+        uses: actions/github-script@v7
+        with:
+          script: |
+            github.rest.issues.createComment({
+              issue_number: context.issue.number,
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              body: '✅ PCI-DSS automation tests completed. Download the test report from the Actions artifacts.'
+            })
