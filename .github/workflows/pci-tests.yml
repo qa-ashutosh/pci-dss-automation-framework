@@ -5,9 +5,9 @@ on:
     branches: [main, develop]
   pull_request:
     branches: [main]
-  schedule:
-    # Run nightly security tests at 2am UTC
-    - cron: '0 2 * * *'
+  # schedule:
+  #   # Run nightly security tests at 2am UTC
+  #   - cron: '0 2 * * *'
 
 jobs:
   pci-dss-tests:
